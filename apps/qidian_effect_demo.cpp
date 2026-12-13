@@ -29,6 +29,7 @@ namespace {
 struct Options {
     std::string input;
     std::string output = "video/output/target_effect.avi";
+    std::string snapshot = "video/output/preview.png";
     std::string config = std::string(AUTOAIM_ROOT) + "/config/default.yaml";
     std::string enemy_color = "red";
     bool preview = false;
@@ -40,7 +41,8 @@ struct Options {
 
 void usage() {
     std::cerr << "usage: qidian_effect_demo <video> [--out output.avi] [--config cfg.yaml]\n"
-                 "       [--color red|blue] [--preview] [--max-frames N]\n";
+                 "       [--snapshot preview.png] [--color red|blue] [--preview]\n"
+                 "       [--max-frames N]\n";
 }
 
 Options parseArgs(int argc, char** argv) {
@@ -57,6 +59,7 @@ Options parseArgs(int argc, char** argv) {
             return std::string(argv[++i]);
         };
         if (arg == "--out") o.output = value("--out");
+        else if (arg == "--snapshot") o.snapshot = value("--snapshot");
         else if (arg == "--config") o.config = value("--config");
         else if (arg == "--color") o.enemy_color = value("--color");
         else if (arg == "--max-frames") o.max_frames = std::stoi(value("--max-frames"));
@@ -154,6 +157,7 @@ int main(int argc, char** argv) {
         int hp = 100;
         int frame_index = 0;
         double baseline_mean = -1.0;
+        bool wrote_snapshot = false;
 
         while (cap.read(frame)) {
             const double now_s = frame_index / fps;
@@ -230,6 +234,14 @@ int main(int argc, char** argv) {
                 output = frame;
             }
             writer.write(output);
+            if (!wrote_snapshot && frame_index >= 10) {
+                const fs::path snapshot_path(opts.snapshot);
+                if (snapshot_path.has_parent_path())
+                    fs::create_directories(snapshot_path.parent_path());
+                wrote_snapshot = cv::imwrite(snapshot_path.string(), output);
+                if (wrote_snapshot)
+                    std::printf("\nsnapshot: %s\n", snapshot_path.string().c_str());
+            }
             if (opts.preview) {
                 cv::imshow("Qidian armor effect", output);
                 if (cv::waitKey(1) == 27) break;
@@ -242,6 +254,14 @@ int main(int argc, char** argv) {
 
         writer.release();
         cap.release();
+        if (!wrote_snapshot && !output.empty()) {
+            const fs::path snapshot_path(opts.snapshot);
+            if (snapshot_path.has_parent_path())
+                fs::create_directories(snapshot_path.parent_path());
+            wrote_snapshot = cv::imwrite(snapshot_path.string(), output);
+            if (wrote_snapshot)
+                std::printf("\nsnapshot: %s\n", snapshot_path.string().c_str());
+        }
         if (opts.preview) cv::destroyAllWindows();
         std::printf("\noutput: %s\nprocessed: %d frames, triggered hits: %d\n",
                     output_path.string().c_str(), frame_index, current_hits);
