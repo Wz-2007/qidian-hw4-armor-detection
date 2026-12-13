@@ -45,7 +45,8 @@ struct Options {
 void usage() {
     std::cerr << "usage: qidian_effect_demo <video> [--out output.avi] [--config cfg.yaml]\n"
                  "       [--snapshot preview.png] [--snapshot-frame N] [--color red|blue]\n"
-                 "       [--min-plate-ratio R] [--classifier] [--preview] [--max-frames N]\n";
+                 "       [--min-plate-ratio R] [--flash-delta D] [--flash-white R]\n"
+                 "       [--classifier] [--preview] [--max-frames N]\n";
 }
 
 Options parseArgs(int argc, char** argv) {
@@ -65,6 +66,8 @@ Options parseArgs(int argc, char** argv) {
         else if (arg == "--snapshot") o.snapshot = value("--snapshot");
         else if (arg == "--snapshot-frame") o.snapshot_frame = std::stoi(value("--snapshot-frame"));
         else if (arg == "--min-plate-ratio") o.min_plate_ratio = std::stod(value("--min-plate-ratio"));
+        else if (arg == "--flash-delta") o.flash_mean_delta = std::stod(value("--flash-delta"));
+        else if (arg == "--flash-white") o.flash_white_ratio = std::stod(value("--flash-white"));
         else if (arg == "--classifier") o.use_classifier = true;
         else if (arg == "--config") o.config = value("--config");
         else if (arg == "--color") o.enemy_color = value("--color");
@@ -228,7 +231,7 @@ int main(int argc, char** argv) {
                 current_flash_white_ratio = white_ratio;
                 const bool flash = frame_index > 6 &&
                     mean > baseline_mean + opts.flash_mean_delta &&
-                    white_ratio > opts.flash_white_ratio;
+                    (opts.flash_white_ratio <= 0.0 || white_ratio > opts.flash_white_ratio);
                 if (flash && effect.trigger(tracked_center, now_s)) {
                     current_hits++;
                     hp = std::max(0, hp - 25);
