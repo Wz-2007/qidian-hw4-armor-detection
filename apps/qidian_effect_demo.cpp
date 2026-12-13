@@ -32,6 +32,7 @@ struct Options {
     std::string snapshot = "video/output/preview.png";
     std::string config = std::string(AUTOAIM_ROOT) + "/config/default.yaml";
     std::string enemy_color = "red";
+    bool use_classifier = false;
     bool preview = false;
     int max_frames = -1;
     int snapshot_frame = 10;
@@ -44,7 +45,7 @@ struct Options {
 void usage() {
     std::cerr << "usage: qidian_effect_demo <video> [--out output.avi] [--config cfg.yaml]\n"
                  "       [--snapshot preview.png] [--snapshot-frame N] [--color red|blue]\n"
-                 "       [--min-plate-ratio R] [--preview] [--max-frames N]\n";
+                 "       [--min-plate-ratio R] [--classifier] [--preview] [--max-frames N]\n";
 }
 
 Options parseArgs(int argc, char** argv) {
@@ -64,6 +65,7 @@ Options parseArgs(int argc, char** argv) {
         else if (arg == "--snapshot") o.snapshot = value("--snapshot");
         else if (arg == "--snapshot-frame") o.snapshot_frame = std::stoi(value("--snapshot-frame"));
         else if (arg == "--min-plate-ratio") o.min_plate_ratio = std::stod(value("--min-plate-ratio"));
+        else if (arg == "--classifier") o.use_classifier = true;
         else if (arg == "--config") o.config = value("--config");
         else if (arg == "--color") o.enemy_color = value("--color");
         else if (arg == "--max-frames") o.max_frames = std::stoi(value("--max-frames"));
@@ -129,10 +131,15 @@ int main(int argc, char** argv) {
         cfg.detector.enemy_color =
             opts.enemy_color == "blue" ? Color::BLUE : Color::RED;
         cfg.detector.min_plate_ratio = static_cast<float>(opts.min_plate_ratio);
-        if (cfg.detector.model_path.empty())
-            cfg.detector.model_path = std::string(AUTOAIM_ROOT) + "/model/mlp.onnx";
-        if (cfg.detector.label_path.empty())
-            cfg.detector.label_path = std::string(AUTOAIM_ROOT) + "/model/label.txt";
+        if (opts.use_classifier) {
+            if (cfg.detector.model_path.empty())
+                cfg.detector.model_path = std::string(AUTOAIM_ROOT) + "/model/mlp.onnx";
+            if (cfg.detector.label_path.empty())
+                cfg.detector.label_path = std::string(AUTOAIM_ROOT) + "/model/label.txt";
+        } else {
+            cfg.detector.model_path.clear();
+            cfg.detector.label_path.clear();
+        }
 
         cv::VideoCapture cap(opts.input);
         if (!cap.isOpened()) throw std::runtime_error("cannot open video: " + opts.input);
