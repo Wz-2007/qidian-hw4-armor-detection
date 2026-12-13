@@ -47,6 +47,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C render/latest
           git add docs/demo.avi docs/demo.mp4 docs/preview.png
           git commit -m "chore: render corrected homework demo [skip ci]" || exit 0
-          git push
+          git push --force origin render/latest
