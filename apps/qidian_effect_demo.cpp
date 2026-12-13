@@ -1,0 +1,253 @@
+// Offline armor detection with a Minecraft-style hit effect.
+//
+// The detector comes from the pinned MIT upstream. This app deliberately uses
+// only the image detector: it is an assignment demo, not an on-robot control
+// binary. Target continuity, flash detection, effects and video output are the
+// qidian-specific additions.
+#include <opencv2/highgui.hpp>
+#include <opencv2/imgproc.hpp>
+#include <opencv2/videoio.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "autoaim/config.hpp"
+#include "autoaim/detector.hpp"
+#include "autoaim/qidian_hit_effect.hpp"
+
+namespace fs = std::filesystem;
+using namespace autoaim;
+
+namespace {
+
+struct Options {
+    std::string input;
+    std::string output = "video/output/target_effect.avi";
+    std::string config = std::string(AUTOAIM_ROOT) + "/config/default.yaml";
+    std::string enemy_color = "red";
+    bool preview = false;
+    int max_frames = -1;
+    int lost_grace_frames = 12;
+    double flash_mean_delta = 24.0;
+    double flash_white_ratio = 0.08;
+};
+
+void usage() {
+    std::cerr << "usage: qidian_effect_demo <video> [--out output.avi] [--config cfg.yaml]\n"
+                 "       [--color red|blue] [--preview] [--max-frames N]\n";
+}
+
+Options parseArgs(int argc, char** argv) {
+    if (argc < 2) {
+        usage();
+        throw std::runtime_error("missing input video");
+    }
+    Options o;
+    o.input = argv[1];
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        auto value = [&](const char* name) {
+            if (i + 1 >= argc) throw std::runtime_error(std::string("missing value for ") + name);
+            return std::string(argv[++i]);
+        };
+        if (arg == "--out") o.output = value("--out");
+        else if (arg == "--config") o.config = value("--config");
+        else if (arg == "--color") o.enemy_color = value("--color");
+        else if (arg == "--max-frames") o.max_frames = std::stoi(value("--max-frames"));
+        else if (arg == "--preview") o.preview = true;
+        else throw std::runtime_error("unknown argument: " + arg);
+    }
+    return o;
+}
+
+cv::Rect detectionRect(const ArmorDetection& det) {
+    std::vector<cv::Point> points;
+    points.reserve(4);
+    for (const auto& p : det.corners) points.emplace_back(cvRound(p.x), cvRound(p.y));
+    return cv::boundingRect(points);
+}
+
+float area(const cv::Rect& r) { return static_cast<float>(r.width * r.height); }
+
+cv::Rect clipRect(const cv::Rect& r, const cv::Size& size) {
+    return r & cv::Rect(0, 0, size.width, size.height);
+}
+
+void drawTargetFrame(cv::Mat& frame, const cv::Rect& box, bool has_current, bool temp_lost,
+                     int hp) {
+    const cv::Rect safe = clipRect(box, frame.size());
+    if (safe.width <= 0 || safe.height <= 0) return;
+    const cv::Scalar color = temp_lost ? cv::Scalar(0, 180, 255) : cv::Scalar(0, 255, 0);
+    cv::rectangle(frame, safe, color, has_current ? 2 : 1, cv::LINE_AA);
+    cv::drawMarker(frame, safe.tl() + cv::Point(safe.width / 2, safe.height / 2),
+                   cv::Scalar(255, 255, 0), cv::MARKER_CROSS, 12, 2, cv::LINE_AA);
+
+    const int blocks = 10;
+    const int filled = std::clamp((hp + 9) / 10, 0, blocks);
+    const int bw = std::max(5, safe.width / blocks);
+    const int x0 = safe.x + safe.width / 2 - bw * blocks / 2;
+    const int y0 = safe.y - 13;
+    for (int i = 0; i < blocks; ++i) {
+        const cv::Rect block_rect(x0 + i * bw, y0, bw - 1, 6);
+        cv::rectangle(frame, block_rect, {10, 10, 10}, cv::FILLED);
+        const cv::Rect inner(block_rect.x + 1, block_rect.y + 1, block_rect.width - 2, 4);
+        cv::rectangle(frame, inner, i < filled ? cv::Scalar(0, 50, 255) : cv::Scalar(50, 50, 50),
+                      cv::FILLED);
+    }
+}
+
+double roiMean(const cv::Mat& gray, const cv::Rect& roi, double& white_ratio) {
+    if (roi.empty()) {
+        white_ratio = 0.0;
+        return 0.0;
+    }
+    const cv::Scalar mean = cv::mean(gray(roi));
+    const cv::Mat white = gray(roi) > 235;
+    white_ratio = static_cast<double>(cv::countNonZero(white)) / (roi.width * roi.height);
+    return mean[0];
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    try {
+        const Options opts = parseArgs(argc, argv);
+        Config cfg = Config::load(opts.config);
+        cfg.detector.enemy_color =
+            opts.enemy_color == "blue" ? Color::BLUE : Color::RED;
+        if (cfg.detector.model_path.empty())
+            cfg.detector.model_path = std::string(AUTOAIM_ROOT) + "/model/mlp.onnx";
+        if (cfg.detector.label_path.empty())
+            cfg.detector.label_path = std::string(AUTOAIM_ROOT) + "/model/label.txt";
+
+        cv::VideoCapture cap(opts.input);
+        if (!cap.isOpened()) throw std::runtime_error("cannot open video: " + opts.input);
+        const int width = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_WIDTH));
+        const int height = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_HEIGHT));
+        const double fps_raw = cap.get(cv::CAP_PROP_FPS);
+        const double fps = std::isfinite(fps_raw) && fps_raw > 1.0 ? fps_raw : 25.0;
+        const int total_frames = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_COUNT));
+        std::printf("input: %dx%d, %.3f fps, %d frames\n", width, height, fps, total_frames);
+
+        fs::path output_path(opts.output);
+        if (output_path.has_parent_path()) fs::create_directories(output_path.parent_path());
+        cv::VideoWriter writer(output_path.string(), cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), fps,
+                               {width, height});
+        if (!writer.isOpened())
+            throw std::runtime_error("cannot open output video: " + output_path.string());
+
+        Detector detector(cfg.detector);
+        QidianHitEffect effect;
+        cv::Mat frame;
+        cv::Mat output;
+        cv::Rect tracked_box;
+        cv::Point2f tracked_center;
+        bool has_track = false;
+        int current_hits = 0;
+        int lost_frames = 0;
+        int hp = 100;
+        int frame_index = 0;
+        double baseline_mean = -1.0;
+
+        while (cap.read(frame)) {
+            const double now_s = frame_index / fps;
+            auto detections = detector.detect(frame);
+
+            const ArmorDetection* chosen = nullptr;
+            if (!detections.empty()) {
+                if (has_track) {
+                    float best_distance = 1e9f;
+                    for (const auto& det : detections) {
+                        const float d = static_cast<float>(cv::norm(det.center - tracked_center));
+                        if (d < best_distance) {
+                            best_distance = d;
+                            chosen = &det;
+                        }
+                    }
+                    if (best_distance > 180.f) chosen = nullptr;
+                }
+                if (!chosen) {
+                    float best_area = -1.f;
+                    for (const auto& det : detections) {
+                        const float a = area(detectionRect(det));
+                        if (a > best_area) {
+                            best_area = a;
+                            chosen = &det;
+                        }
+                    }
+                }
+            }
+
+            if (chosen) {
+                tracked_box = detectionRect(*chosen);
+                tracked_center = chosen->center;
+                has_track = true;
+                lost_frames = 0;
+                cv::Mat gray;
+                cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
+                const cv::Rect roi = clipRect(tracked_box, frame.size());
+                double white_ratio = 0.0;
+                const double mean = roiMean(gray, roi, white_ratio);
+                if (baseline_mean < 0.0) baseline_mean = mean;
+                const bool flash = frame_index > 6 &&
+                    mean > baseline_mean + opts.flash_mean_delta &&
+                    white_ratio > opts.flash_white_ratio;
+                if (flash && effect.trigger(tracked_center, now_s)) {
+                    current_hits++;
+                    hp = std::max(0, hp - 25);
+                    if (hp == 0) hp = 100;
+                }
+                baseline_mean = baseline_mean * 0.90 + mean * 0.10;
+            } else if (has_track) {
+                ++lost_frames;
+                if (lost_frames > opts.lost_grace_frames) has_track = false;
+            }
+
+            effect.update(now_s);
+            if (has_track) drawTargetFrame(frame, tracked_box, chosen != nullptr, lost_frames > 0, hp);
+            effect.draw(frame, now_s);
+
+            char status[128];
+            std::snprintf(status, sizeof(status), "QIDIAN ARMOR  hits:%d  %s", current_hits,
+                          !has_track ? "NO TARGET" : (lost_frames > 0 ? "TEMP LOST" : "TRACK"));
+            cv::putText(frame, status, {12, 28}, cv::FONT_HERSHEY_DUPLEX, 0.72, {0, 0, 0}, 5,
+                        cv::LINE_AA);
+            cv::putText(frame, status, {12, 28}, cv::FONT_HERSHEY_DUPLEX, 0.72,
+                        {80, 255, 255}, 2, cv::LINE_AA);
+
+            const cv::Point shake = effect.shakeOffset(now_s);
+            if (shake.x != 0 || shake.y != 0) {
+                const cv::Mat transform = (cv::Mat_<double>(2, 3) << 1, 0, shake.x, 0, 1, shake.y);
+                cv::warpAffine(frame, output, transform, frame.size(), cv::INTER_NEAREST,
+                               cv::BORDER_REPLICATE);
+            } else {
+                output = frame;
+            }
+            writer.write(output);
+            if (opts.preview) {
+                cv::imshow("Qidian armor effect", output);
+                if (cv::waitKey(1) == 27) break;
+            }
+            ++frame_index;
+            if (frame_index % 50 == 0)
+                std::printf("processed %d frames, hits %d\r", frame_index, current_hits);
+            if (opts.max_frames > 0 && frame_index >= opts.max_frames) break;
+        }
+
+        writer.release();
+        cap.release();
+        if (opts.preview) cv::destroyAllWindows();
+        std::printf("\noutput: %s\nprocessed: %d frames, triggered hits: %d\n",
+                    output_path.string().c_str(), frame_index, current_hits);
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "error: " << e.what() << '\n';
+        return 1;
+    }
+}
