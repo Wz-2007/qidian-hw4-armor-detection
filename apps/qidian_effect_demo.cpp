@@ -34,6 +34,7 @@ struct Options {
     std::string enemy_color = "red";
     bool preview = false;
     int max_frames = -1;
+    int snapshot_frame = 10;
     int lost_grace_frames = 12;
     double flash_mean_delta = 24.0;
     double flash_white_ratio = 0.08;
@@ -41,8 +42,8 @@ struct Options {
 
 void usage() {
     std::cerr << "usage: qidian_effect_demo <video> [--out output.avi] [--config cfg.yaml]\n"
-                 "       [--snapshot preview.png] [--color red|blue] [--preview]\n"
-                 "       [--max-frames N]\n";
+                 "       [--snapshot preview.png] [--snapshot-frame N] [--color red|blue]\n"
+                 "       [--preview] [--max-frames N]\n";
 }
 
 Options parseArgs(int argc, char** argv) {
@@ -60,6 +61,7 @@ Options parseArgs(int argc, char** argv) {
         };
         if (arg == "--out") o.output = value("--out");
         else if (arg == "--snapshot") o.snapshot = value("--snapshot");
+        else if (arg == "--snapshot-frame") o.snapshot_frame = std::stoi(value("--snapshot-frame"));
         else if (arg == "--config") o.config = value("--config");
         else if (arg == "--color") o.enemy_color = value("--color");
         else if (arg == "--max-frames") o.max_frames = std::stoi(value("--max-frames"));
@@ -234,7 +236,7 @@ int main(int argc, char** argv) {
                 output = frame;
             }
             writer.write(output);
-            if (!wrote_snapshot && frame_index >= 10) {
+            if (!wrote_snapshot && frame_index >= opts.snapshot_frame) {
                 const fs::path snapshot_path(opts.snapshot);
                 if (snapshot_path.has_parent_path())
                     fs::create_directories(snapshot_path.parent_path());
