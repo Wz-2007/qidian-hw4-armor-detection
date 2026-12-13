@@ -35,7 +35,7 @@ jobs:
       - name: Render corrected video
         run: |
           ./build/qidian_effect_demo video/target.mp4 \
-            --snapshot-frame 61 \
+            --snapshot-frame 172 \
             --snapshot docs/preview.png \
             --out docs/demo.avi
           ffmpeg -y -i docs/demo.avi \

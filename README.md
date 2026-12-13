@@ -51,7 +51,7 @@ cmake --build build -j2
 
 ```bash
 ./build/qidian_effect_demo video/target.mp4 \
-  --snapshot-frame 180 \
+  --snapshot-frame 172 \
   --snapshot docs/preview.png \
   --out docs/demo.avi
 ```
@@ -64,13 +64,13 @@ cmake --build build -j2
 - 已有目标时限制前后帧最大垂直跳变 `60 px`，避免跳到下方反光
 - `flash-delta=12`
 - 关闭数字分类器，只做装甲板检测
-- 目标短暂丢失后保留 12 帧
+- 目标短暂丢失后保留 16 帧，约 `0.53` 秒
 
 如果需要检查处理过程：
 
 ```bash
 ./build/qidian_effect_demo video/target.mp4 \
-  --snapshot-frame 61 \
+  --snapshot-frame 172 \
   --snapshot video/output/debug.png \
   --out video/output/debug.avi
 ```
@@ -160,7 +160,7 @@ flowchart TD
 ### 4. 闪烁时如何保持连续
 
 目标一旦被确认，后续优先选择离上一帧位置最近的候选装甲板。某一帧没有候选时，
-程序继续使用最后一帧的框，最多保留 12 帧，约等于 0.4 秒。超过 12 帧才显示
+程序继续使用最后一帧的框，最多保留 16 帧，约等于 0.53 秒。超过 16 帧才显示
 `NO TARGET`。这样弹丸命中导致装甲板瞬间变亮或短时过曝时，瞄准框不会闪没。
 
 ### 5. 方块打击特效
