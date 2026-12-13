@@ -163,7 +163,8 @@ int main(int argc, char** argv) {
 
         while (cap.read(frame)) {
             const double now_s = frame_index / fps;
-            auto detections = detector.detect(frame);
+            DetectorDebug detector_debug;
+            auto detections = detector.detect(frame, &detector_debug);
 
             const ArmorDetection* chosen = nullptr;
             if (!detections.empty()) {
@@ -241,8 +242,19 @@ int main(int argc, char** argv) {
                 if (snapshot_path.has_parent_path())
                     fs::create_directories(snapshot_path.parent_path());
                 wrote_snapshot = cv::imwrite(snapshot_path.string(), output);
-                if (wrote_snapshot)
+                if (wrote_snapshot) {
                     std::printf("\nsnapshot: %s\n", snapshot_path.string().c_str());
+                    std::printf("debug: lights=%zu, pairs=%d, armors=%zu\n",
+                                detector_debug.lights.size(),
+                                detector_debug.pairs_before_classify,
+                                detections.size());
+                    if (!detector_debug.mask.empty()) {
+                        fs::path mask_path = snapshot_path;
+                        mask_path.replace_filename(snapshot_path.stem().string() + "_mask.png");
+                        if (cv::imwrite(mask_path.string(), detector_debug.mask))
+                            std::printf("mask: %s\n", mask_path.string().c_str());
+                    }
+                }
             }
             if (opts.preview) {
                 cv::imshow("Qidian armor effect", output);
