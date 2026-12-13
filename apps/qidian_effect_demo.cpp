@@ -248,6 +248,12 @@ int main(int argc, char** argv) {
                                 detector_debug.lights.size(),
                                 detector_debug.pairs_before_classify,
                                 detections.size());
+                    for (const auto& light : detector_debug.lights) {
+                        std::printf(
+                            "light: center=(%.1f,%.1f), length=%.1f, width=%.1f, tilt=%.1f\n",
+                            light.center.x, light.center.y, light.length, light.width,
+                            light.tilt_deg);
+                    }
                     if (!detector_debug.mask.empty()) {
                         fs::path mask_path = snapshot_path;
                         mask_path.replace_filename(snapshot_path.stem().string() + "_mask.png");
