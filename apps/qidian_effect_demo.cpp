@@ -36,6 +36,7 @@ struct Options {
     int max_frames = -1;
     int snapshot_frame = 10;
     int lost_grace_frames = 12;
+    double min_plate_ratio = 0.80;
     double flash_mean_delta = 24.0;
     double flash_white_ratio = 0.08;
 };
@@ -43,7 +44,7 @@ struct Options {
 void usage() {
     std::cerr << "usage: qidian_effect_demo <video> [--out output.avi] [--config cfg.yaml]\n"
                  "       [--snapshot preview.png] [--snapshot-frame N] [--color red|blue]\n"
-                 "       [--preview] [--max-frames N]\n";
+                 "       [--min-plate-ratio R] [--preview] [--max-frames N]\n";
 }
 
 Options parseArgs(int argc, char** argv) {
@@ -62,6 +63,7 @@ Options parseArgs(int argc, char** argv) {
         if (arg == "--out") o.output = value("--out");
         else if (arg == "--snapshot") o.snapshot = value("--snapshot");
         else if (arg == "--snapshot-frame") o.snapshot_frame = std::stoi(value("--snapshot-frame"));
+        else if (arg == "--min-plate-ratio") o.min_plate_ratio = std::stod(value("--min-plate-ratio"));
         else if (arg == "--config") o.config = value("--config");
         else if (arg == "--color") o.enemy_color = value("--color");
         else if (arg == "--max-frames") o.max_frames = std::stoi(value("--max-frames"));
@@ -126,6 +128,7 @@ int main(int argc, char** argv) {
         Config cfg = Config::load(opts.config);
         cfg.detector.enemy_color =
             opts.enemy_color == "blue" ? Color::BLUE : Color::RED;
+        cfg.detector.min_plate_ratio = static_cast<float>(opts.min_plate_ratio);
         if (cfg.detector.model_path.empty())
             cfg.detector.model_path = std::string(AUTOAIM_ROOT) + "/model/mlp.onnx";
         if (cfg.detector.label_path.empty())
