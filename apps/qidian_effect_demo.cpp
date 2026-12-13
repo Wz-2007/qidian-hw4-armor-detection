@@ -41,7 +41,7 @@ struct Options {
     bool preview = false;
     int max_frames = -1;
     int snapshot_frame = 10;
-    int lost_grace_frames = 16;
+    int lost_grace_frames = 20;
     double min_plate_ratio = 0.80;
     double flash_mean_delta = 12.0;
     double flash_white_ratio = -1.0;
