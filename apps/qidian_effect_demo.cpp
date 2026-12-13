@@ -166,13 +166,24 @@ int main(int argc, char** argv) {
         bool has_track = false;
         int current_hits = 0;
         int lost_frames = 0;
+        int tracked_frames = 0;
+        int temp_lost_frames = 0;
+        int max_lost_streak = 0;
         int hp = 100;
         int frame_index = 0;
         double baseline_mean = -1.0;
+        double current_flash_delta = -1e9;
+        double current_flash_white_ratio = 0.0;
+        double max_flash_delta = -1e9;
+        double max_flash_white_ratio = 0.0;
+        int max_flash_frame = -1;
+        cv::Mat best_flash_frame;
         bool wrote_snapshot = false;
 
         while (cap.read(frame)) {
             const double now_s = frame_index / fps;
+            current_flash_delta = -1e9;
+            current_flash_white_ratio = 0.0;
             DetectorDebug detector_debug;
             auto detections = detector.detect(frame, &detector_debug);
 
@@ -206,12 +217,15 @@ int main(int argc, char** argv) {
                 tracked_center = chosen->center;
                 has_track = true;
                 lost_frames = 0;
+                ++tracked_frames;
                 cv::Mat gray;
                 cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
                 const cv::Rect roi = clipRect(tracked_box, frame.size());
                 double white_ratio = 0.0;
                 const double mean = roiMean(gray, roi, white_ratio);
                 if (baseline_mean < 0.0) baseline_mean = mean;
+                current_flash_delta = mean - baseline_mean;
+                current_flash_white_ratio = white_ratio;
                 const bool flash = frame_index > 6 &&
                     mean > baseline_mean + opts.flash_mean_delta &&
                     white_ratio > opts.flash_white_ratio;
@@ -223,6 +237,8 @@ int main(int argc, char** argv) {
                 baseline_mean = baseline_mean * 0.90 + mean * 0.10;
             } else if (has_track) {
                 ++lost_frames;
+                ++temp_lost_frames;
+                max_lost_streak = std::max(max_lost_streak, lost_frames);
                 if (lost_frames > opts.lost_grace_frames) has_track = false;
             }
 
@@ -247,6 +263,12 @@ int main(int argc, char** argv) {
                 output = frame;
             }
             writer.write(output);
+            if (current_flash_delta > max_flash_delta) {
+                max_flash_delta = current_flash_delta;
+                max_flash_white_ratio = current_flash_white_ratio;
+                max_flash_frame = frame_index;
+                best_flash_frame = output.clone();
+            }
             if (!wrote_snapshot && frame_index >= opts.snapshot_frame) {
                 const fs::path snapshot_path(opts.snapshot);
                 if (snapshot_path.has_parent_path())
@@ -292,9 +314,25 @@ int main(int argc, char** argv) {
             if (wrote_snapshot)
                 std::printf("\nsnapshot: %s\n", snapshot_path.string().c_str());
         }
+        if (!best_flash_frame.empty()) {
+            fs::path best_flash_path(opts.snapshot);
+            best_flash_path.replace_filename(opts.snapshot.empty()
+                                                  ? "best_flash.png"
+                                                  : fs::path(opts.snapshot).stem().string() +
+                                                        "_best_flash.png");
+            if (best_flash_path.has_parent_path())
+                fs::create_directories(best_flash_path.parent_path());
+            cv::imwrite(best_flash_path.string(), best_flash_frame);
+            std::printf("flash debug: frame=%d, delta=%.2f, white=%.3f, image=%s\n",
+                        max_flash_frame, max_flash_delta, max_flash_white_ratio,
+                        best_flash_path.string().c_str());
+        }
         if (opts.preview) cv::destroyAllWindows();
-        std::printf("\noutput: %s\nprocessed: %d frames, triggered hits: %d\n",
-                    output_path.string().c_str(), frame_index, current_hits);
+        std::printf(
+            "\noutput: %s\nprocessed: %d frames, tracked: %d, temp lost: %d, "
+            "max lost streak: %d, triggered hits: %d\n",
+            output_path.string().c_str(), frame_index, tracked_frames, temp_lost_frames,
+            max_lost_streak, current_hits);
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << '\n';
