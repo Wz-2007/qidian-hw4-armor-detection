@@ -2,6 +2,7 @@ build/
 out/
 out_*/
 *.avi
+!docs/demo.avi
 *.zip
 runs/
 __pycache__/

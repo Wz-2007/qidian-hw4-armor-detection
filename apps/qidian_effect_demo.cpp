@@ -31,15 +31,15 @@ struct Options {
     std::string output = "video/output/target_effect.avi";
     std::string snapshot = "video/output/preview.png";
     std::string config = std::string(AUTOAIM_ROOT) + "/config/default.yaml";
-    std::string enemy_color = "red";
+    std::string enemy_color = "blue";
     bool use_classifier = false;
     bool preview = false;
     int max_frames = -1;
     int snapshot_frame = 10;
     int lost_grace_frames = 12;
     double min_plate_ratio = 0.80;
-    double flash_mean_delta = 24.0;
-    double flash_white_ratio = 0.08;
+    double flash_mean_delta = 12.0;
+    double flash_white_ratio = -1.0;
 };
 
 void usage() {
