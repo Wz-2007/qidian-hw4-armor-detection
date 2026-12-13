@@ -26,6 +26,11 @@ using namespace autoaim;
 
 namespace {
 
+constexpr double kArmorCenterMinYRatio = 0.10;
+constexpr double kArmorCenterMaxYRatio = 0.40;
+constexpr float kTrackMaxDistancePx = 180.f;
+constexpr float kTrackMaxVerticalJumpPx = 60.f;
+
 struct Options {
     std::string input;
     std::string output = "video/output/target_effect.avi";
@@ -91,6 +96,45 @@ cv::Rect clipRect(const cv::Rect& r, const cv::Size& size) {
     return r & cv::Rect(0, 0, size.width, size.height);
 }
 
+bool isPlausibleArmor(const ArmorDetection& detection, const cv::Size& frame_size) {
+    const double y_ratio = detection.center.y / static_cast<double>(frame_size.height);
+    return y_ratio >= kArmorCenterMinYRatio && y_ratio <= kArmorCenterMaxYRatio;
+}
+
+const ArmorDetection* selectTarget(const std::vector<ArmorDetection>& detections,
+                                   const cv::Size& frame_size, bool has_track,
+                                   const cv::Point2f& tracked_center) {
+    const ArmorDetection* best = nullptr;
+    if (has_track) {
+        float best_distance = kTrackMaxDistancePx;
+        for (const auto& detection : detections) {
+            if (!isPlausibleArmor(detection, frame_size)) continue;
+            if (std::abs(detection.center.y - tracked_center.y) > kTrackMaxVerticalJumpPx) continue;
+            const float distance = static_cast<float>(cv::norm(detection.center - tracked_center));
+            if (distance < best_distance) {
+                best_distance = distance;
+                best = &detection;
+            }
+        }
+        return best;
+    }
+
+    float highest_ratio = 1.f;
+    float largest_area = -1.f;
+    for (const auto& detection : detections) {
+        if (!isPlausibleArmor(detection, frame_size)) continue;
+        const float y_ratio = detection.center.y / static_cast<float>(frame_size.height);
+        const float detection_area = area(detectionRect(detection));
+        if (y_ratio < highest_ratio ||
+            (std::abs(y_ratio - highest_ratio) < 0.01f && detection_area > largest_area)) {
+            highest_ratio = y_ratio;
+            largest_area = detection_area;
+            best = &detection;
+        }
+    }
+    return best;
+}
+
 void drawTargetFrame(cv::Mat& frame, const cv::Rect& box, bool has_current, bool temp_lost,
                      int hp) {
     const cv::Rect safe = clipRect(box, frame.size());
@@ -134,6 +178,12 @@ int main(int argc, char** argv) {
         cfg.detector.enemy_color =
             opts.enemy_color == "blue" ? Color::BLUE : Color::RED;
         cfg.detector.min_plate_ratio = static_cast<float>(opts.min_plate_ratio);
+        // Small, partially overexposed LED bars break into short contours. These
+        // limits admit the real plate while target selection rejects reflections.
+        cfg.detector.max_center_y_diff = 1.5f;
+        cfg.detector.max_pair_angle_diff_deg = 20.f;
+        cfg.detector.max_gap_ratio = 8.f;
+        cfg.detector.max_plate_ratio = 12.f;
         if (opts.use_classifier) {
             if (cfg.detector.model_path.empty())
                 cfg.detector.model_path = std::string(AUTOAIM_ROOT) + "/model/mlp.onnx";
@@ -190,30 +240,8 @@ int main(int argc, char** argv) {
             DetectorDebug detector_debug;
             auto detections = detector.detect(frame, &detector_debug);
 
-            const ArmorDetection* chosen = nullptr;
-            if (!detections.empty()) {
-                if (has_track) {
-                    float best_distance = 1e9f;
-                    for (const auto& det : detections) {
-                        const float d = static_cast<float>(cv::norm(det.center - tracked_center));
-                        if (d < best_distance) {
-                            best_distance = d;
-                            chosen = &det;
-                        }
-                    }
-                    if (best_distance > 180.f) chosen = nullptr;
-                }
-                if (!chosen) {
-                    float best_area = -1.f;
-                    for (const auto& det : detections) {
-                        const float a = area(detectionRect(det));
-                        if (a > best_area) {
-                            best_area = a;
-                            chosen = &det;
-                        }
-                    }
-                }
-            }
+            const ArmorDetection* chosen =
+                selectTarget(detections, frame.size(), has_track, tracked_center);
 
             if (chosen) {
                 tracked_box = detectionRect(*chosen);
