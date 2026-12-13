@@ -19,6 +19,8 @@
 
 ![识别与打击特效预览](docs/preview.png)
 
+效果视频：[打开或下载 `docs/demo.avi`](docs/demo.avi)
+
 ## 运行环境
 
 推荐 Ubuntu 22.04，已验证环境：
