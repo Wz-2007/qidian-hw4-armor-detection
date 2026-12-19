@@ -2,9 +2,11 @@ name: Render homework demo
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/**]
     paths:
       - apps/qidian_effect_demo.cpp
+      - include/autoaim/detector.hpp
+      - src/detector.cpp
       - video/target.mp4
       - .github/workflows/render-demo.yml
   workflow_dispatch:

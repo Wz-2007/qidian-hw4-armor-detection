@@ -532,6 +532,39 @@ static void testWindowedDetection() {
     CHECK(overlap.size() == 1, "overlapping windows dedupe: %zu", overlap.size());
 }
 
+static void testOverexposedHaloRecovery() {
+    // A close lamp can have a saturated white core inside a wide blue halo.
+    // The halo contour is nearly square and must not become a false pair with
+    // a neighbouring side plate's lamp.  Recover the bright vertical core and
+    // pair only the two lamps of the center plate.
+    DetectorConfig dc;
+    dc.enemy_color = Color::BLUE;
+    dc.model_path = "";
+    dc.min_plate_ratio = 0.80f;
+    dc.max_center_y_diff = 0.45f;
+    dc.max_pair_angle_diff_deg = 20.f;
+    dc.max_gap_ratio = 2.8f;
+    dc.max_plate_ratio = 4.2f;
+
+    cv::Mat scene(400, 600, CV_8UC3, cv::Scalar(8, 8, 8));
+    // Two side-plate lamps, deliberately far apart and at another height.
+    for (int x : {210, 380})
+        cv::rectangle(scene, cv::Rect(x - 3, 130 - 11, 6, 22), cv::Scalar(230, 35, 20), -1);
+    // Center plate: broad blue halos with tall white cores.
+    for (int x : {270, 310}) {
+        cv::rectangle(scene, cv::Rect(x - 11, 210 - 11, 22, 22), cv::Scalar(230, 35, 20), -1);
+        cv::rectangle(scene, cv::Rect(x - 2, 210 - 8, 4, 16), cv::Scalar(248, 248, 248), -1);
+    }
+
+    Detector det(dc);
+    const auto armors = det.detect(scene);
+    CHECK(armors.size() == 1, "overexposed halo scene: expected 1 armor, got %zu", armors.size());
+    if (armors.size() == 1)
+        CHECK(cv::norm(armors[0].center - cv::Point2f(290.f, 210.f)) < 3.f,
+              "overexposed halo recovered wrong center: (%.1f, %.1f)", armors[0].center.x,
+              armors[0].center.y);
+}
+
 // Bounded extrapolation past the newest sample (ported from the sentry repo).
 static void testPoseBufferExtrapolation() {
     PoseBuffer strict(64, 0.05), loose(64, 0.05, 0.010);
@@ -618,6 +651,7 @@ static void testDelayCalibration() {
 int main() {
     testDetectorDegenerateInputs();
     testWindowedDetection();
+    testOverexposedHaloRecovery();
     testCameraExtrinsic();
     testAimerOffsets();
     testBallistics();

@@ -28,7 +28,7 @@ namespace {
 
 constexpr double kArmorCenterMinYRatio = 0.10;
 constexpr double kArmorCenterMaxYRatio = 0.40;
-constexpr float kTrackMaxDistancePx = 180.f;
+constexpr float kTrackMaxDistancePx = 60.f;
 constexpr float kTrackMaxVerticalJumpPx = 60.f;
 
 struct Options {
@@ -178,12 +178,14 @@ int main(int argc, char** argv) {
         cfg.detector.enemy_color =
             opts.enemy_color == "blue" ? Color::BLUE : Color::RED;
         cfg.detector.min_plate_ratio = static_cast<float>(opts.min_plate_ratio);
-        // Small, partially overexposed LED bars break into short contours. These
-        // limits admit the real plate while target selection rejects reflections.
-        cfg.detector.max_center_y_diff = 1.5f;
+        // Pairing is anchored to real armor geometry: the two lamps of one
+        // plate must be nearly level, close enough, and not span the whole
+        // robot.  Individual over-exposed lamps are recovered separately in
+        // Detector::findLightsIn().
+        cfg.detector.max_center_y_diff = 0.45f;
         cfg.detector.max_pair_angle_diff_deg = 20.f;
-        cfg.detector.max_gap_ratio = 8.f;
-        cfg.detector.max_plate_ratio = 12.f;
+        cfg.detector.max_gap_ratio = 2.8f;
+        cfg.detector.max_plate_ratio = 4.2f;
         if (opts.use_classifier) {
             if (cfg.detector.model_path.empty())
                 cfg.detector.model_path = std::string(AUTOAIM_ROOT) + "/model/mlp.onnx";

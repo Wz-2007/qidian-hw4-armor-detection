@@ -189,10 +189,58 @@ std::vector<Light> Detector::findLightsIn(const cv::Mat& bgr, cv::Point offset, 
         const float len = std::max(w, h), thick = std::min(w, h);
         if (len < cfg_.min_light_length) continue;
         const float aspect = len / thick;
-        if (aspect < cfg_.min_light_aspect || aspect > cfg_.max_light_aspect) continue;
+        if (aspect > cfg_.max_light_aspect) continue;
         if (area / (w * h) < cfg_.min_fill_ratio) continue;
-        Light l = makeLight(rect, cfg_.enemy_color);
-        if (l.tilt_deg > cfg_.max_light_tilt_deg) continue;
+
+        Light l;
+        if (aspect >= cfg_.min_light_aspect) {
+            l = makeLight(rect, cfg_.enemy_color);
+            if (l.tilt_deg > cfg_.max_light_tilt_deg) continue;
+        } else {
+            // A close, over-exposed lamp can have a broad blue/red halo that
+            // closes into a nearly square blob around its white core.  The
+            // square blob fails the aspect filter, which used to make the
+            // detector pair one bar from each neighbouring side plate into a
+            // fake wide armor.  Recover the tall bright core inside the halo
+            // and use that as the actual light bar.
+            const cv::Rect raw = cv::boundingRect(c);
+            const cv::Rect patch =
+                cv::Rect(raw.x - 2, raw.y - 2, raw.width + 4, raw.height + 4) &
+                cv::Rect(0, 0, bgr.cols, bgr.rows);
+            if (patch.width < 3 || patch.height < 3) continue;
+            cv::Mat gray;
+            cv::cvtColor(bgr(patch), gray, cv::COLOR_BGR2GRAY);
+            cv::Mat bright;
+            cv::threshold(gray, bright, 205, 255, cv::THRESH_BINARY);
+            std::vector<std::vector<cv::Point>> cores;
+            cv::findContours(bright, cores, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+
+            bool recovered = false;
+            float best_length = -1.f;
+            for (const auto& core : cores) {
+                if (cv::contourArea(core) < 6.0) continue;
+                cv::RotatedRect core_rect = cv::minAreaRect(core);
+                const float cw = core_rect.size.width, ch = core_rect.size.height;
+                const float core_len = std::max(cw, ch), core_thick = std::min(cw, ch);
+                if (core_thick < 1.5f || core_thick > 12.f || core_len < 8.f ||
+                    core_len > 40.f || core_len / core_thick < 1.8f)
+                    continue;
+                core_rect.center += cv::Point2f(static_cast<float>(patch.x),
+                                                static_cast<float>(patch.y));
+                Light candidate = makeLight(core_rect, cfg_.enemy_color);
+                if (candidate.tilt_deg > cfg_.max_light_tilt_deg || candidate.length < 8.f ||
+                    candidate.length > 40.f || candidate.width > 12.f ||
+                    candidate.length / std::max(candidate.width, 0.01f) < 1.8f)
+                    continue;
+                if (!recovered || candidate.length > best_length) {
+                    l = candidate;
+                    best_length = candidate.length;
+                    recovered = true;
+                }
+            }
+            if (!recovered) continue;
+        }
+
         if (offset.x != 0 || offset.y != 0) {
             const cv::Point2f o(static_cast<float>(offset.x), static_cast<float>(offset.y));
             l.rect.center += o;
@@ -257,7 +305,9 @@ std::vector<ArmorDetection> Detector::matchLights(const std::vector<Light>& ligh
             d.type = center_ratio > cfg_.large_plate_ratio ? ArmorType::LARGE : ArmorType::SMALL;
             const float score = angle_diff / cfg_.max_pair_angle_diff_deg +
                                 (lmax / lmin - 1.f) / (cfg_.max_length_ratio - 1.f) +
-                                dy / (cfg_.max_center_y_diff * avg);
+                                dy / (cfg_.max_center_y_diff * avg) +
+                                0.5f * gap / (cfg_.max_gap_ratio * avg) +
+                                0.5f * plate_ratio / cfg_.max_plate_ratio;
             cands.push_back({d, score, dx + thick});
         }
     }
